@@ -1,0 +1,57 @@
+name: Deploy production
+on:
+  workflow_dispatch:
+    inputs:
+      plan_only: { type: boolean, default: true, description: "Plan only. Uncheck to publish the approved main revision." }
+      max_writes: { type: string, default: "", description: "Maximum R2 writes. Empty uses the museum floor." }
+      allow_deletes: { type: boolean, default: false, description: "Allow deletion of more than 2% of published files." }
+      announce_all: { type: boolean, default: false, description: "Reannounce all URLs after a failed smoke test." }
+permissions:
+  contents: read
+jobs:
+  inputs:
+    name: Inspect museum inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.inputs.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: inputs
+        name: Require a museum configuration, records and an engine pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then echo "::error::Production deployment requires main."; exit 1; fi
+          test "$GITHUB_REPOSITORY" = "amado2k5/uzbekistan-museum"
+          if [[ ! -f museum.json || ! -d data || -z "$(find data -type f -name '*.jsonl' -size +0c -print -quit)" ]]; then
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            echo '::warning::Museum inputs are missing. No build or deploy ran.'
+            echo 'Missing museum.json or nonempty records. Build and deploy are blocked.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          jq -e '.country.slug == "uzbekistan" and .engine.ref == "v0.1.8" and .engine.sha == "add8358468b90c8e2ef9468c1e9e2886413ed806"' museum.json >/dev/null
+          test -f site/museum.ts
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+  deploy:
+    needs: inputs
+    if: ${{ needs.inputs.outputs.ready == 'true' && github.ref == 'refs/heads/main' }}
+    uses: amado2k5/museum-engine/.github/workflows/deploy.yml@v0.1.8
+    with:
+      country: uzbekistan
+      plan_only: ${{ inputs.plan_only }}
+      max_writes: ${{ inputs.max_writes }}
+      allow_deletes: ${{ inputs.allow_deletes }}
+      announce_all: ${{ inputs.announce_all }}
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      NEO4J_URI: ${{ secrets.NEO4J_URI }}
+      NEO4J_USERNAME: ${{ secrets.NEO4J_USERNAME }}
+      NEO4J_PASSWORD: ${{ secrets.NEO4J_PASSWORD }}
+      NEO4J_DATABASE: ${{ secrets.NEO4J_DATABASE }}
+      INDEXNOW_KEY: ${{ secrets.UZBEKISTAN_INDEXNOW_KEY || secrets.INDEXNOW_KEY }}
